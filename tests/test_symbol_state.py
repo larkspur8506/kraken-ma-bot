@@ -280,7 +280,10 @@ class TestRenderBlock(unittest.TestCase):
 
     def test_need_non_positive_shows_wait_for_close(self):
         # 现价已在触发线上方 → 不能报「还差」，改成待收盘判定（不加粗不琥珀）
-        html = self.render([self.row(long_trigger=99_000.0)])
+        early = sym_card(self.render([self.row(long_trigger=99_000.0, dense_cnt=4)]), "BTC")
+        self.assertIn("仅供参考", early)
+        self.assertNotIn("待收盘判定", early)
+        html = self.render([self.row(long_trigger=99_000.0, dense_cnt=6)])
         card = sym_card(html, "BTC")
         self.assertIn('<span class="muted">待收盘判定</span> <span class="muted">线 99,000.00</span>',
                       card)

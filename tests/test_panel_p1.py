@@ -326,7 +326,7 @@ class TestRecordsNoise(BaseCase):
         events_sub = self.client.get("/admin/list/events", params={"k": TOKEN}).text
         # 子页消息渲染在 <span title=…> 里，断言看消息词面而非 td 形状
         self.assertIn(">对账一致<", events_sub, "子页不过滤：对账一致仍可见")
-        self.assertIn("<td>心跳</td>", events_sub)
+        self.assertIn('<td data-label="类型">心跳</td>', events_sub)
 
     def test_all_noise_rows_still_truthful_header(self):
         # 全库只有心跳时：标题不带行数、空表文案说明「被滤光」而不是「没有数据」。

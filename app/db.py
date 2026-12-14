@@ -982,6 +982,14 @@ class DB:
                                  (str(signal_date),)).fetchone()
 
     @_locked
+    def mr_panel_totals(self) -> dict:
+        """All closed MR trades. Missing P&L must not turn into a loss or a zero."""
+        return dict(self.conn.execute(
+            "SELECT count(*) AS n, count(net_pnl) AS priced, "
+            "sum(net_pnl > 0) AS wins, sum(net_pnl) AS pnl "
+            "FROM mr_trades WHERE state='CLOSED'").fetchone())
+
+    @_locked
     def mr_recent_trades(self, limit: int = 10) -> List[sqlite3.Row]:
         return list(self.conn.execute(
             "SELECT * FROM mr_trades ORDER BY id DESC LIMIT ?", (int(limit),)))

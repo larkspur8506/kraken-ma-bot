@@ -482,8 +482,10 @@ class TestMrPanelAndSizing(unittest.TestCase):
                                "recon": "ok", "enabled": want_on})
             html = render_admin_card(deps)
             self.assertIn("/admin/hl/mr", html)
-            self.assertIn("name='on' value='1'", html)
-            self.assertIn("name='on' value='0'", html)
+            switch = html.split("action='/admin/hl/mr'>", 1)[1].split("</form>", 1)[0]
+            self.assertEqual(switch.count("name='on'"), 1)
+            self.assertIn(f"name='on' value='{int(not want_on)}'", switch)
+            self.assertIn('确认停用 MR 腿' if want_on else '确认启用 MR 腿', switch)
             # P1-C：表单不再渲染 k 隐藏域（token 不进 HTML），提交靠第一跳种的 Cookie
             self.assertNotIn("value='tok'", html)
             self.assertNotIn("name='k'", html)
