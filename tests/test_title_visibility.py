@@ -7,8 +7,8 @@ A. 总览三条可见注脚（账户 / 系统 / 数据源健康）—— 原文�
    豁免：资金分布的 title（「…合约侧占用 = 已用保证金」）**不做**可见化，
    「已用保证金」这个词不上可见文本（title 保留）。
 B. 记录 Tab：
-   - 消息 >160 字符 → 原生 <details> 折叠（零 JS），<summary> 截断、.fullmsg 含全文；
-   - ≤160 字符 → 保持原 <span title=…>（不新增可点噪音）；
+   - 消息 >40 字符 → 原生 <details> 折叠（零 JS），<summary> 截断、.fullmsg 含全文；
+   - ≤40 字符 → 保持原 <span title=…>（不新增可点噪音）；
    - 熔断 badge：触发且原因非空 → 值可见带「已触发 · 原因」；未触发不变、title 保留。
 C. ui_theme CSS：.legend 与 .sym-legend 合组、.msgdetails summary / .fullmsg 规则。
 
@@ -38,7 +38,7 @@ if HAVE_FASTAPI:
 NOW = 1_760_000_000.0
 
 # 三条注脚的原文（与源码逐字一致；用常量便于「渲染原文」断言）
-LEGEND_ACCOUNT = ("已实现为交易所口径，未扣手续费与资金费 · 可用 = 权益 − 持仓/挂单占用")
+LEGEND_ACCOUNT = ("已实现为交易所口径，未扣手续费与资金费")
 LEGEND_SYSTEM = ("卡单 = 持续 3 分钟未推进才计入 · "
                  "Kraken 延迟 = 容器请求 /derivatives 耗时（含失败重试），与本机网速无关")
 LEGEND_FEED = "信号源固定 kr-chart（fail-closed：源失败即跳过本轮，不换源）"
@@ -132,14 +132,14 @@ class TestMsgCell(unittest.TestCase):
         self.assertEqual(cell, "<span title='短消息 ok'>短消息 ok</span>")
         self.assertNotIn("details", cell)
 
-    def test_boundary_160_keeps_span(self):
-        msg = "A" * 160
+    def test_boundary_40_keeps_span(self):
+        msg = "A" * 40
         cell = _msg_cell(msg)
         self.assertNotIn("details", cell)
         self.assertIn(f"<span title='{msg}'>{msg}</span>", cell)
 
     def test_long_uses_details_with_full_text(self):
-        msg = "长" + "A" * 200          # 201 字符 > 160
+        msg = "长" + "A" * 200          # 201 字符 > 40
         cell = _msg_cell(msg)
         self.assertIn('<details class="msgdetails">', cell)
         self.assertIn(f'<div class="fullmsg">{msg}</div>', cell)

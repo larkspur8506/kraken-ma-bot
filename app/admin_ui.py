@@ -367,19 +367,35 @@ def _badge(dot_cls: str, label: str, value: str, title: str = "",
 
 
 def _msg_cell(msg: str) -> str:
-    """消息单元格：≤160 字符保持 title 悬停（原样，避免每行都可点的噪音）；
-    超长改用原生 <details> 折叠（零 JS）——iOS Safari 无 title 悬停，超出部分原先永久不可读。"""
-    if len(msg) <= 160:
+    """Show a compact preview and preserve the full text for touch users."""
+    if len(msg) <= 40 and '\n' not in msg:
         return f"<span title='{_esc(msg)}'>{_esc(msg)}</span>"
-    shown = msg[:160] + "…"
+    shown = msg.splitlines()[0][:40] + "…"
     return (f"<details class=\"msgdetails\"><summary>{_esc(shown)}</summary>"
             f"<div class=\"fullmsg\">{_esc(msg)}</div></details>")
 
 
+def _record_cards(html: str) -> str:
+    """Label cells using the renderer's own static headers, including optional columns."""
+    heads = re.findall(r'<th(?: [^>]*)?>([^<]+)</th>', html)
+    if not heads:
+        return html
+
+    def label_row(match):
+        row = match.group()
+        if 'colspan=' in row or row.count('<td') != len(heads):
+            return row
+        labels = iter(heads)
+        return re.sub(r'<td(?=[ >])', lambda _: f'<td data-label="{_esc(next(labels))}"', row)
+
+    return re.sub(r'<tr[^>]*>.*?</tr>', label_row, html, flags=re.S).replace(
+        "<div class='tscroll'>", "<div class='tscroll history'>")
+
+
 def _table(thead: str, rows_html: str, empty: str, empty_cols: int) -> str:
     if rows_html:
-        return (f"<div class='tscroll'><div class='tablewrap'><table><thead><tr>{thead}</tr></thead>"
-                f"<tbody>{rows_html}</tbody></table></div></div>")
+        return _record_cards(f"<div class='tscroll'><div class='tablewrap'><table><thead><tr>{thead}</tr></thead>"
+                             f"<tbody>{rows_html}</tbody></table></div></div>")
     return (f"<div class='tscroll'><div class='tablewrap'><table><thead><tr>{thead}</tr></thead>"
             f"<tbody><tr><td colspan='{empty_cols}' class='muted'>{_esc(empty)}</td></tr>"
             f"</tbody></table></div></div>")
@@ -836,7 +852,7 @@ def render_records(deps: AdminDeps, rows_n: int = DEFAULT_ROWS,
     # 用 _signals_html 渲染（自带 <h2>信号</h2> + 表格，与总览那一块逐字相同），
     # 外面只套 card 边框、不再加 sec 标题 —— 否则「信号」会出现两次。
     # 切片用 n：以前总览整表渲染，仓位历史一长页面就无限变长（顺手按每页行数收口）。
-    o.append("<div class='card'>" + _signals_html(list(signals or [])[:n])
+    o.append("<div class='card'>" + _record_cards(_signals_html(list(signals or [])[:n]))
              + f"<div class='foot'><span class='muted'>信号 / 仓位历史（含已平仓）：</span>"
                f"{_all_link('positions', _token_of(deps))}</div></div>")
 
@@ -903,6 +919,10 @@ def render_records(deps: AdminDeps, rows_n: int = DEFAULT_ROWS,
     o.append("<div class='hint'>主页已隐藏「心跳」与「对账一致」例行行；"
              "异常 / 决策 / 下单照常显示，全部事件见「全部」子页。</div>")
     rows = ""
+    urgent = {'error', 'kill', 'dd'}
+    if any(r.get('kind') in urgent for r in _event_rows):
+        o.append("<div class='hint'>本页异常优先，同类按时间倒序</div>")
+        _event_rows.sort(key=lambda row: row.get('kind') not in urgent)
     for r in _event_rows:
         kind = str(r.get("kind") or "—")
         msg = str(r.get("message") or "")
@@ -1413,7 +1433,7 @@ def _subpage_page(token: str, slug: str, body_html: str, theme: str = DEFAULT_TH
         f"{theme_switch_html('records', theme, token)}"
         f"{rows_switch_html('records', rows_n, token)}"
         "<div class='foot'><span class='muted'>手机可用 · 无外部资源 · "
-        "面板只读，不持私钥</span></div></div></body></html>")
+        "设置页可修改实盘控制项</span></div></div></body></html>")
 
 
 def _csv_stream(deps: AdminDeps, slug: str, f: Dict[str, Any],
@@ -1481,6 +1501,22 @@ button.gray{background:var(--btn-gray)}button.red{background:var(--neg)}
 @media (max-width:640px){body{padding:9px;font-size:13px}h1{font-size:17px}
    .badge{padding:5px 9px;font-size:11.5px}h2{font-size:13px}
    .grid{grid-template-columns:1fr}table{font-size:13px}th,td{padding:5px 7px}}
+summary{touch-action:manipulation}.danger summary{padding:12px 0;font-weight:600}
+.card.danger{border:1px solid var(--line)}.danger button{min-height:44px}
+.history .msgdetails,.history .fullmsg,.history td[data-label="内容"]{white-space:normal;overflow-wrap:anywhere;max-width:45ch}
+.history .fullmsg{white-space:pre-wrap}.history summary{white-space:normal}
+@media(max-width:640px){
+ .tabs a{flex:1;text-align:center;padding:10px 4px}.bar-secondary{font-size:12px}
+ .history::after{display:none}.history .tablewrap{border:0}
+ .history table,.history tbody{display:block;width:100%;min-width:0}
+ .history thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .history tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px;padding:10px 0;border-top:1px solid var(--line)}
+ .history tbody tr td{display:block;min-width:0;max-width:none;text-align:left;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+ .history td::before{content:attr(data-label);color:var(--muted);font-size:11px;margin-right:6px}
+ .history td:is([colspan],[data-label="错误"],[data-label="内容"],[data-label="备注"]){grid-column:1/-1}
+ .history td[data-label="内容"]::before{display:none}.history summary{padding:5px 0}
+ .history .msgdetails,.history .fullmsg{max-width:100%;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+}
 </style>"""
 
 
@@ -1557,9 +1593,15 @@ def _status_strip(p: dict) -> str:
         _panel_age_badge(p.get("panel_age_s")),
         _badge("muted", "更新（北京）", _ts(p.get("ts")), "", "badge-small"),
     ]
+    agent = p.get('agent') or {}
+    healthy = (net.get('reachable') and agent.get('verified') is True
+               and agent.get('configured') and agent.get('last_read_ok') is not False
+               and not kill and not system.get('mismatch'))
+    details = ('<details><summary>系统详情</summary>' + ''.join(secondary[:2]) + '</details>'
+               if healthy else ''.join(secondary[:2]))
     return ("<div class='bar'>"
             + "<span class='bar-primary'>" + "".join(primary) + "</span>"
-            + "<span class='bar-secondary'>" + "".join(secondary) + "</span>"
+            + "<div class='bar-secondary'>" + ''.join(secondary[2:]) + details + "</div>"
             + "</div>")
 
 
@@ -1590,6 +1632,8 @@ def _overview_body(deps: AdminDeps, payload: dict, cfg: Any = None) -> str:
     if "why" not in payload:
         payload = dict(payload)
         payload["why"] = _why_rows_for(deps)
+    if payload.get('flows_supported') is False:
+        payload = dict(payload, _mr_totals=_call(getattr(deps.db, 'mr_panel_totals', None)))
     body = _render_body(payload)
     # 剥掉 _render_body 自带的 <h1> + 副题（.h1sub）和它自己的状态条：
     # 本面板顶部已有「双均线交易台」标题 + 状态条，避免同一屏出现两个 h1、两条状态条。
@@ -1850,7 +1894,7 @@ def render_admin_card(deps: AdminDeps, cfg: Any = None) -> str:
 
       - **拉闸 / 解除**（POST /admin/switch/kill，字段 on=1/0）：提交语义、按钮文案、
         颜色切换与原来开关页的「应急操作」卡逐字一致；解除 DD 熔断时重置 peak 的
-        现有逻辑在 POST 里，本轮不动（规格 A2-6：不加新确认机制）。
+        现有逻辑在 POST 里，本轮不动（规格 A2-6：展开后确认）。
       - **更新 API（续期）**（:func:`render_agent_renew_block`）：原样搬来的私钥表单。
       - **清除手工兜底有效期**（POST /admin/hl/agent/fallback/clear）：仅当 DB 里
         真有兜底值时渲染 —— 没值就没什么可清，渲染出来只是噪音。**设置**入口已随
@@ -1888,15 +1932,12 @@ def render_admin_card(deps: AdminDeps, cfg: Any = None) -> str:
                  "（仍允许人工平仓/撤单）。</div>")
     else:
         o.append("<div class='hint'>当前未触发。触发后执行器不再开新仓。</div>")
-    o.append("<form method='post' action='/admin/switch/kill'>"
-             # hidden k：只在「凭据靠 URL」时渲染；Cookie/Bearer 会话不带（token 不进 HTML）
-             f"{_hidden_k(_token_of(deps))}"
-             # CSRF 隐藏域：由 ADMIN_TOKEN 派生（不是 token 本身），所有写表单一致带
-             f"{_csrf_field(deps)}"
-             f"<button class='{'red' if not kill else 'gray'}' type='submit' name='on' value='1'>"
-             "触发（暂停开仓）</button>"
-             f"<button class='{'gray' if kill else 'red'}' type='submit' name='on' value='0'>"
-             "解除（恢复正常）</button></form>")
+    action = '解除暂停' if kill else '暂停开仓'
+    o.append(f"<details><summary>{action}</summary>"
+             "<form method='post' action='/admin/switch/kill'>"
+             f"{_hidden_k(_token_of(deps))}{_csrf_field(deps)}"
+             f"<button class='red' type='submit' name='on' value='{int(not kill)}'>"
+             f"确认{action}</button></form></details>")
     # 解除 DD 熔断会顺带重置回撤基线（否则下一轮又立刻熔断）；说明收进 title，
     # 手机上不再多几行字。
     o.append("<div class='hint' title='origin=dd 时「解除」会同时重置回撤基线，其它来源只解锁'>"
@@ -1911,13 +1952,12 @@ def render_admin_card(deps: AdminDeps, cfg: Any = None) -> str:
     o.append("<div class='hint'>当前：<b>" + ("已启用" if mr_on else "已停用") + "</b>"
              + (f" · {_esc(mr_bits)}" if mr_bits else "")
              + "&nbsp;｜ PF_QQQXUSD · 名义 = 权益×0.5 · 只挡新入场</div>")
-    o.append("<form method='post' action='/admin/hl/mr'>"
-             f"{_hidden_k(_token_of(deps))}"
-             f"{_csrf_field(deps)}"
-             f"<button class='{'red' if not mr_on else 'gray'}' type='submit' name='on' value='1'>"
-             "启用 MR 腿</button>"
-             f"<button class='{'gray' if mr_on else 'red'}' type='submit' name='on' value='0'>"
-             "停用 MR 腿</button></form>")
+    action = '停用 MR 腿' if mr_on else '启用 MR 腿'
+    o.append(f"<details><summary>{action}</summary>"
+             "<form method='post' action='/admin/hl/mr'>"
+             f"{_hidden_k(_token_of(deps))}{_csrf_field(deps)}"
+             f"<button class='red' type='submit' name='on' value='{int(not mr_on)}'>"
+             f"确认{action}</button></form></details>")
 
     # ---- 更新 API ----
     o.append("<div class='sec'>更新 API</div>")
@@ -2076,7 +2116,7 @@ def _page(token: str, tab: str, strip_html: str, body_html: str, msg: str = "",
         f"{theme_switch_html(tab, theme, token)}"
         f"{rows_switch_html(tab, rows_n, token) if tab == 'records' else ''}"
         "<div class='foot'><span class='muted'>手机可用 · 无外部资源 · "
-        "面板只读，不持私钥</span></div></div></body></html>")
+        "设置页可修改实盘控制项</span></div></div></body></html>")
 
 
 def _back(token: str, tab: str, msg: str = "已保存") -> str:

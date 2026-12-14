@@ -150,7 +150,7 @@ class BaseCase(unittest.TestCase):
     def tbody(self, html_text):
         m = re.search(r"<tbody>(.*?)</tbody>", html_text, re.S)
         self.assertIsNotNone(m, "页面上没有表格")
-        return m.group(1)
+        return re.sub(r' data-label="[^"]*"', '', m.group(1))
 
     def links(self, html_text, label):
         m = re.search(r"<a class='[^']*' href='([^']*)'>\s*" + re.escape(label), html_text)

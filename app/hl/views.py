@@ -1853,6 +1853,17 @@ tr.subm td{white-space:normal;font-size:11px;line-height:1.4;color:var(--muted);
     .pos-table{min-width:0}
     .pos-mobile-summary{display:block;white-space:normal;font-size:11.5px;line-height:1.55;color:var(--muted)}
     .pos-mobile-summary b{color:var(--fg);font-weight:600}}
+body{font-variant-numeric:tabular-nums}
+.metrics,.legs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;overflow-wrap:anywhere}
+.metrics{grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line2);padding:10px 0;color:var(--muted);font-size:12px}
+.metrics b{display:block;font-size:16px;color:var(--fg);line-height:1.5}
+.metrics b.pos{color:var(--pos)}.metrics b.neg{color:var(--neg)}
+.legs{font-size:13px;line-height:1.65}.acct-banner .legs{border-top:1px solid var(--line2);padding:9px 0}
+.legs b{margin-right:5px}.legs .hint{font-size:12px;color:var(--muted)}
+.bar details summary,summary{cursor:pointer}.bar details[open]{flex-basis:100%}
+.bar-secondary .badge-small{background:transparent;border:0;padding:2px}
+:focus-visible{outline:2px solid var(--link);outline-offset:3px}
+@media(max-width:640px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.legs{grid-template-columns:1fr;gap:5px}.metrics b{font-size:15px}}
 """ + SYMBOL_CSS + "</style>"
 
 
@@ -1934,7 +1945,8 @@ def _sym_row(label: str, title: str, need: Optional[float], line: Any,
     # note：行尾补一句前置条件（如 MA200 过滤未满足），纯展示。
     line_txt = f" <span class=\"muted\">线 {_fmt(line)}</span>{note}"
     if need is None or need <= 0:
-        val = f"<span class=\"muted\">待收盘判定</span>{line_txt}"
+        verdict = '待收盘判定' if allow_warn else '仅供参考'
+        val = f'<span class="muted">{verdict}</span>{line_txt}'
     else:
         cls = (f" class=\"warn\" title=\"{_NEAR_TITLE}\"" if allow_warn and need < 1.0
                else "")
@@ -2211,6 +2223,8 @@ def _sym_card(r: Dict[str, Any], feed_map: Dict[str, Dict[str, Any]] = None,
           f'<span class="st {st_cls}"{title_attr}>{st_txt}</span>'
           f'{chg_html}'
           f'<span class="px-large">{_fmt(price)}</span></div>')]
+    if not status:
+        o.append(_reason_line(r))
     if price is not None and price > 0:
         if status == "pending":
             # pending 占着仓位槽：确认前根本不会评估新入场，距离行是假信息
@@ -2228,6 +2242,8 @@ def _sym_card(r: Dict[str, Any], feed_map: Dict[str, Dict[str, Any]] = None,
             #      过滤条件 → fail-closed 不亮琥珀。只有三重都成立，「距离近」才代表
             #      「今晚可能开空」。
             dense_ok = (_opt_int(r.get("dense_cnt")) or 0) >= _SQUEEZE_CAP
+            if not dense_ok:
+                o.append(_whyline("密集未满 6 根 · 下方仅为参考线", "muted"))
             ma200 = _opt_num(r.get("sma200"))
             short_ok = dense_ok and ma200 is not None and price < ma200
             need = _need_pct("break_up", price, r.get("long_trigger"))
@@ -2242,7 +2258,8 @@ def _sym_card(r: Dict[str, Any], feed_map: Dict[str, Dict[str, Any]] = None,
                            if ma200 is not None and price >= ma200 else "")
                 o.append(_sym_row("下破开空", _SHORT_TITLE, need, r.get("short_trigger"),
                                   allow_warn=short_ok, down=True, note=ma_note))
-    o.append(_reason_line(r))
+    if status:
+        o.append(_reason_line(r))
     o.extend(_gate_lines(r))
     # 数据源 / 已处理到小字行（P2 合并）：放在该标的块末尾、原因/闸门异常行之后。
     o.append(_feed_line(r, feed_map or {}, last_bar or {}))
@@ -2875,9 +2892,7 @@ def _empty_positions_html(p: dict, reachable: bool) -> str:
     coins = [c for c in coins if c]
     watch = " / ".join(coins) if coins else "—"
     return ("<div class='card empty-line'>"
-            f"<b>空仓</b> · 正在监控 {_esc(watch)} · 等待 6 均线密集满 6 根 + 4h 收盘突破触发线"
-            "<span class='muted'> · 触发距离见下方各标的卡 · 信号 / 下单 / 成交见「记录」页</span>"
-            "</div>")
+            f"<b>空仓</b> · 正在监控 {_esc(watch)} · 4h 收盘确认</div>")
 
 
 def _action_note(p: dict) -> str:
@@ -2896,6 +2911,73 @@ def _action_note(p: dict) -> str:
     if p.get("orders_trusted") is not True:
         return "交易所挂单状态无法确认，止损覆盖情况暂不能判定。"
     return ""
+
+
+def _strategy_summary(p, mr, reachable):
+    positions = _as_list(p.get('positions'))
+    ma = '仓位待核实'
+    if reachable:
+        ma = f'{len(positions)} 仓' if positions else '空仓'
+        cards = _merged_cards(p)
+        if cards and not positions:
+            states = [_sym_state(r)[0] for r in cards]
+            if all(s == '均线未密集' for s in states):
+                ma += ' · 等待均线收窄'
+            else:
+                ma += ' · 见标的动态'
+    text = '状态待确认'
+    if mr:
+        text = str(mr['status'])
+        if mr['from_ledger']:
+            text += '（台账）'
+        if not reachable:
+            text += ' · 仓位待核实'
+        elif not mr['holding'] and not mr['anomaly'] and mr['rsi2'] is not None:
+            text += f" · RSI2 {mr['rsi2']:.2f}"
+    elif _as_dict(p.get('mr')).get('enabled') is False:
+        text = '停用'
+    tone = 'warn' if mr and mr['anomaly'] else ''
+    return (f"<div class='legs'><span><b>MA 突破</b> {_esc(ma)}</span>"
+            f"<span class='{tone}'><b>MR · QQQ</b> {_esc(text)}</span></div>")
+
+
+def _strategy_results(p):
+    perf = _as_dict(p.get('perf'))
+    n = int(_num(perf.get('n')))
+    ma = '暂无已平仓记录' if perf else '统计暂不可用'
+    if n and perf.get('total_r') is not None:
+        wins = int(_num(perf.get('wins')))
+        ma = (f"已平仓 {n} 笔 · 累计 <b>{perf['total_r']:+.2f} R</b>"
+              f"<div class='hint'>多 {perf['long']} / 空 {perf['short']} · 均 R {perf['avg_r']:+.2f}"
+              f" · 胜率 {wins/n:.0%}（{wins}/{n}，按 R）</div>")
+    stats = _as_dict(p.get('_mr_totals'))
+    mr = '统计暂不可用'
+    if stats:
+        count = int(stats['n'])
+        mr = '暂无已平仓记录'
+        if count and count == stats['priced']:
+            mr = (f"已平仓 {count} 笔 · 估算净额 <b>{_sign(stats['pnl'])[0]}</b>"
+                  f"<div class='hint'>胜率 {stats['wins']/count:.0%}（{stats['wins']}/{count}，按台账净额）</div>")
+        elif count:
+            mr = f"已平仓 {count} 笔 · 有 {count-stats['priced']} 笔净额待核实"
+    return ("<h2>策略绩效</h2><div class='card legs'>"
+            f"<div><b>MA 突破</b> {ma}</div><div><b>MR · QQQ</b> {mr}</div></div>")
+
+
+def _account_metrics(acc, reachable):
+    gross = _opt_num(acc.get('total_realized'))
+    fees = _opt_num(acc.get('fees_total'))
+    net = gross - fees if gross is not None and fees is not None else None
+    cells = [('今日已实现', acc.get('today_realized')), ('累计已实现', gross),
+             ('累计扣费后（估）', net), ('持仓浮盈亏', acc.get('unrealized_pnl') if reachable else None)]
+    out = ["<div class='metrics'>"]
+    for label, value in cells:
+        txt, tone = _sign(value)
+        out.append(f"<span>{label}<b class='{tone}'>{txt}</b></span>")
+    used = _opt_num(acc.get('margin_used')) if reachable else None
+    out.append(f"<span>持仓与挂单占用<b>{_fmt(used)} U</b></span>")
+    out.append(f"<span>累计手续费（估）<b>{_sign(-fees if fees is not None else None)[0]}</b></span></div>")
+    return ''.join(out)
 
 
 def _render_body(p: dict) -> str:
@@ -2993,6 +3075,11 @@ def _render_body(p: dict) -> str:
     o.append("<div class='acct-top'>"
              f"<span>账户权益 <b>{_fmt(acc.get('equity'))} U</b></span>"
              f"<span{wd_t}>可用保证金 <b>{wd_html}</b></span></div>")
+    mr = _mr_view(p)
+    if no_flows:
+        o.append(_account_metrics(acc, reachable))
+        o.append(_strategy_summary(p, mr, reachable))
+        o.append("<div class='legend'>全部成交 · 已实现未扣费，扣费后仅减估算手续费，均不含资金费</div>")
     o.append("<details class='acct-details'><summary>资金明细</summary>")
     o.append("<div class='acct-sub'>")
     # Kraken 期货没有钱包地址（venue_address_free）：这一行整行不画 —— 那里的
@@ -3002,28 +3089,31 @@ def _render_body(p: dict) -> str:
     if acc.get("unified") and not acc.get("spot_ok", True):
         # 现货状态读取失败 → equity_total 只剩浮盈，数字完全不可信，必须喊出来
         o.append("<span class='neg'>⚠️ 现货余额读取失败：总值/可提不可信（只剩浮盈），不是没钱</span>")
-    if acc.get("unified"):
+    if acc.get("unified") and not no_flows:
         # 统一账户：资金分布在「现货」和「合约」两侧 —— 用人话一行说完。
         # 合约侧占用的就是已用保证金（同一个数），不再单列重复一列。
         # 衍生品钱包：不拆现货/合约两侧，只报「可用 / 已用保证金」。
         o.append(_asub("保证金（独立衍生品）",
                        f"可用 {_fmt(acc.get('spot_usdc'))} U · 已用 {_fmt(acc.get('margin_used'))} U",
                        title="独立衍生品钱包：多币种抵押统一折算；已用 = 持仓与挂单占用的保证金"))
-    if not acc.get("unified"):
+    if not acc.get("unified") and not no_flows:
         o.append(_asub("已用保证金", f"{_fmt(acc.get('margin_used'))} U"))
     o.append(_asub("持仓名义", f"{_fmt(acc.get('notional'))} U"))
-    o.append(_asub("今日已实现", today_txt, today_cls,
-                   title="交易所 closedPnl 口径，未扣手续费与资金费"))
-    if fees is None:
-        o.append(_asub("净手续费（付出）", "—"))
+    if not no_flows:
+        o.append(_asub("今日已实现", today_txt, today_cls,
+                       title="交易所 closedPnl 口径，未扣手续费与资金费"))
+        if fees is None:
+            o.append(_asub("净手续费（付出）", "—"))
+        else:
+            o.append(_asub("净手续费（付出）", f"{-fees:+,.2f} U", "neg" if fees > 0 else ""))
     else:
-        o.append(_asub("净手续费（付出）", f"{-fees:+,.2f} U", "neg" if fees > 0 else ""))
+        o.append("<span>可用金额按交易所折算，受资产折扣和持仓、挂单占用影响。</span>")
     o.append("</div>")
     o.append("</details>")
     # 注脚（可见文字，iOS Safari 无 title 悬停）：账户相关数字的口径收口。
     # 「已实现」两行的 title 保留作桌面增强，这里给出手机唯一能看到的口径。
-    o.append('<div class="legend">已实现为交易所口径，未扣手续费与资金费 · '
-             '可用 = 权益 − 持仓/挂单占用</div>')
+    if not no_flows:
+        o.append('<div class="legend">已实现为交易所口径，未扣手续费与资金费</div>')
     o.append("</div>")
 
     # ---------------- 仓位 ----------------
@@ -3034,12 +3124,12 @@ def _render_body(p: dict) -> str:
     # 「本单资金费」列：数据源是交易所资金费流水；Kraken 期货 `user_funding_history`
     # 恒空 → 整列不渲染（表头 / 单元格 / 小字行 / colspan 四处同步，不留空列错位）。
     # QQQ MR 腿与交易所仓位同一张表：先取视图，供「有没有仓」判定与表格行共用。
-    mr = _mr_view(p)
     has_pos = bool(positions) or (mr is not None and mr["holding"])
-    o.append("<h2>仓位</h2>")
+    if has_pos or not reachable or not no_flows:
+        o.append("<h2>仓位</h2>")
     if not has_pos:
-        # 空仓：一张只有表头的空表说不出任何事 —— 换成引导卡（在等什么、还差多远）。
-        o.append(_empty_positions_html(p, reachable))
+        if not reachable or not no_flows:
+            o.append(_empty_positions_html(p, reachable))
     else:
         show_fund_col = not no_flows
         ncol = 13 if show_fund_col else 12
@@ -3212,11 +3302,6 @@ def _render_body(p: dict) -> str:
         o.append(_dd_line_html(curve_meta))
         # 「上线以来」一行（原策略绩效整卡，2026-10-29 用户要求精简并入本区块）。
         o.append(_perf_block_html(p))
-    else:
-        # 「上线以来」不依赖流水（perf 来自已平仓记录 + account.total_realized）→
-        # 保留，单独成一块，不把曲线容器带出来。
-        o.append("<h2>策略绩效</h2>")
-        o.append(_perf_block_html(p))
 
     # ---------------- 标的动态（含 /why 原因行与闸门） ----------------
     # 2026-10-29 用户要求与「仓位」表对换：仓位移到最顶，本块跟在盈亏曲线之后。
@@ -3227,6 +3312,8 @@ def _render_body(p: dict) -> str:
         o.append(_symbol_dynamics(p))
     except Exception as e:                                        # noqa: BLE001
         logger.warning("[hl-views] 标的动态区块渲染失败：%s", e)
+    if no_flows:
+        o.append(_strategy_results(p))
 
 
     # ---------------- 挂单（按需渲染，P3 R1）----------------
