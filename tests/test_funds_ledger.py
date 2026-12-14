@@ -562,7 +562,7 @@ class TestPanelRender(BaseCase):
         """从「资金流水」区块的表格里抽出每行的余额列（第 4 个 <td>）文本。"""
         seg = h.split("<h2>资金流水</h2>", 1)[1].split("<h2>", 1)[0]
         out = []
-        for row in re.findall(r"<tr><td class='num'>.*?</tr>", seg):
+        for row in re.findall(r"<tr><td data-label=\"时间\" class='num'>.*?</tr>", seg):
             cells = re.findall(r"<td[^>]*>(.*?)</td>", row)
             if len(cells) == 6:
                 out.append(cells[3].strip())
@@ -622,7 +622,7 @@ class TestPanelRender(BaseCase):
         _seed_25(self.db)
         for n, expect in ((10, 10), (20, 20), (50, 25)):
             h = self._records_html(n)
-            self.assertEqual(h.count("<tr><td class='num'>"), expect + 0,
+            self.assertEqual(h.count("<tr><td data-label=\"时间\" class='num'>"), expect + 0,
                              f"n={n} 的资金流水行数错误")
         # 与底部选择器同一个 cookie：?n= 语义已由 normalize_rows 保证，这里验证
         # 资金流水区块吃的是同一个 n（不单设行数入口）。
