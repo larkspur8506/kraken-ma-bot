@@ -14,6 +14,9 @@
 >    `hl_fills.closed_pnl` 而不是流水口径。
 > 运维入口：面板 `https://kma.222677.xyz/admin`、探针 `/opt/dual-ma/probe_state.py`（2 分钟一轮）、
 > 值班 job `68f17e9e1f63`（5 分钟）。
+> **面板网页登录**：浏览器打开 `/admin` 未登录时会跳到 `/login`，用 env `ADMIN_PASSWORD`（≥8 位；
+> 只给网页表单用，自动化仍用 `ADMIN_TOKEN` 的 Bearer / `?k=`）登录；登录后 `cma_admin` Cookie
+> 365 天且每次访问滑动续期。未配置 `ADMIN_PASSWORD` 时登录页提示未启用，旧入口不受影响。
 
 ## 1. 三种模式与切换
 

@@ -23,8 +23,10 @@ from urllib.parse import urlsplit
 COOKIE_NAME = "cma_admin"
 #: 后向兼容的 query 参数名
 QUERY_KEY = "k"
-#: 会话 Cookie 有效期（30 天；每次凭 URL 认证时重种，滚动续期）
-COOKIE_MAX_AGE = 30 * 86400
+#: 会话 Cookie 有效期（365 天；凭 URL 登录与 Cookie 访问都会重种，滚动续期）
+COOKIE_MAX_AGE = 365 * 86400
+#: 面板登录密码最短长度（env ADMIN_PASSWORD；短于此值视为未启用登录页）
+PASSWORD_MIN_LEN = 8
 #: 写操作的 CSRF 令牌（表单隐藏域 / 请求头，二者都收）
 CSRF_FIELD = "csrf"
 CSRF_HEADER = "x-csrf-token"
@@ -89,6 +91,18 @@ def bearer_ok(request: Any, token: str) -> bool:
     return matches(bearer_token(request), token)
 
 
+def login_password_ready(password: Any) -> bool:
+    """登录密码是否可用：非空且不短于 PASSWORD_MIN_LEN（过短视为未配置）。"""
+    return len(str(password or "")) >= PASSWORD_MIN_LEN
+
+
+def password_matches(supplied: Any, expected: Any) -> bool:
+    """登录表单密码校验（常量时间）。密码未启用/过短时恒 False。"""
+    if not login_password_ready(expected):
+        return False
+    return matches(supplied, expected)
+
+
 def cookie_ok(request: Any, token: str) -> bool:
     return matches(cookie_token(request), token)
 
@@ -126,19 +140,13 @@ def keeps_credential_in_url(request: Any, token: str) -> bool:
     return cookie_ok(request, token) or bearer_ok(request, token)
 
 
-def set_session_cookie(response: Any, request: Any, token: str, k: Optional[str] = None) -> Any:
-    """凭据来自 URL 时，把 ADMIN_TOKEN 种成 ``cma_admin`` Cookie 后返回 response。
+def issue_session_cookie(response: Any, request: Any, token: str) -> Any:
+    """无条件把 ``cma_admin`` Cookie 写到 response 上（HttpOnly/Secure/Lax，365 天）。
 
-    HTML 与 Location 都不再回显 token（见 admin_ui ``_links_k`` / views ``admin_k``），
-    所以「只用 ``?k=`` 的第一跳」必须在这一跳把会话写成 Cookie —— 否则页内链接
-    全无凭据，第一跳之后处处 401。只种 Cookie，不把真值写进响应体/头部的可见位置。
-
-    永远返回传进来的那个 response（便于直接 ``return set_session_cookie(...)``）。
+    用于密码登录成功与 Cookie 会话的滑动续期：每次 Cookie 认证成功都重发一遍，
+    浏览器看到的过期时间就顺延到「最后一次使用 + 365 天」。
     """
     if response is None or not token:
-        return response
-    if auth_source(request, token, k) != SRC_QUERY:
-        # Bearer 每次自带凭据；Cookie 已存在则无需重种。只有 URL 凭据才需要换 Cookie。
         return response
     try:
         scheme = str(getattr(getattr(request, "url", None), "scheme", "") or "")
@@ -148,6 +156,23 @@ def set_session_cookie(response: Any, request: Any, token: str, k: Optional[str]
     response.set_cookie(COOKIE_NAME, token, httponly=True, max_age=COOKIE_MAX_AGE,
                         secure=(scheme == "https" or fwd == "https"), samesite="lax")
     return response
+
+
+def set_session_cookie(response: Any, request: Any, token: str, k: Optional[str] = None) -> Any:
+    """凭据来自 URL（或已凭 Cookie 认证）时，把 ADMIN_TOKEN 种成 ``cma_admin`` Cookie。
+
+    HTML 与 Location 都不再回显 token（见 admin_ui ``_links_k`` / views ``admin_k``），
+    所以「只用 ``?k=`` 的第一跳」必须在这一跳把会话写成 Cookie —— 否则页内链接
+    全无凭据，第一跳之后处处 401。Cookie 会话每次命中也会重种（滑动续期）。
+
+    永远返回传进来的那个 response（便于直接 ``return set_session_cookie(...)``）。
+    """
+    if response is None or not token:
+        return response
+    if auth_source(request, token, k) not in (SRC_QUERY, SRC_COOKIE):
+        # Bearer 每次自带凭据；空手请求不需要写 Cookie。URL 凭据与 Cookie 会话都要（续期）。
+        return response
+    return issue_session_cookie(response, request, token)
 
 
 # ---------------------------------------------------------------- 写操作防护（CSRF / Origin）

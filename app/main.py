@@ -24,12 +24,13 @@ import os
 import threading
 import time
 from dataclasses import replace
-from urllib.parse import quote as _urlquote
+from urllib.parse import parse_qsl, quote as _urlquote, urlencode
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from app import auth as authn
@@ -931,7 +932,7 @@ class SecurityHeadersMiddleware:
     的行为不变。
     """
 
-    _PREFIXES = ("/admin", "/hl", "/api/hl")
+    _PREFIXES = ("/admin", "/hl", "/api/hl", "/login")
     _HEADERS = ((b"cache-control", b"no-store"),
                 (b"x-frame-options", b"DENY"),
                 (b"content-security-policy", b"frame-ancestors 'none'"),
@@ -960,6 +961,41 @@ class SecurityHeadersMiddleware:
 
 
 app.add_middleware(SecurityHeadersMiddleware)
+
+
+def _wants_login_page(request: Request) -> bool:
+    """浏览器页面请求（GET/HEAD 且 Accept 含 text/html）未登录时 → 去登录页。
+
+    API / curl（Accept 不含 text/html）仍旧拿 401 JSON，行为不变。
+    """
+    try:
+        if request.method.upper() not in ("GET", "HEAD"):
+            return False
+        accept = str(request.headers.get("accept") or "").lower()
+        if "text/html" not in accept:
+            return False
+        return (request.url.path or "") != "/login"
+    except Exception:                                             # noqa: BLE001
+        return False
+
+
+def _login_next_target(request: Request) -> str:
+    """登录后回跳地址：当前 path + query（去掉 k，避免旧 token 进表单/历史）。"""
+    pairs = [(a, b) for a, b in parse_qsl(request.url.query, keep_blank_values=True)
+             if a.lower() != "k"]
+    out = request.url.path or "/admin"
+    if pairs:
+        out += "?" + urlencode(pairs)
+    return out
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 401 and _wants_login_page(request):
+        nxt = _login_next_target(request)
+        return RedirectResponse("/login?next=" + _urlquote(nxt, safe="/"), status_code=303)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                        headers=getattr(exc, "headers", None))
 
 
 
@@ -1086,13 +1122,10 @@ def hl_guard(request: Request, response: Response, k: Optional[str] = None) -> N
     src = authn.auth_source(request, token, k)
     if src is None:
         raise HTTPException(401, _AUTH_HINT)
-    if src == authn.SRC_QUERY and k:
-        # 只有「凭据来自 URL」时才回写 Cookie（Bearer 会话每次自带凭据，不需要）。
+    if src in (authn.SRC_QUERY, authn.SRC_COOKIE):
+        # 凭 URL 首次种 Cookie；Cookie 会话每次响应都滑到「今天 + 365 天」。
         # Secure 只在 https（含反代 X-Forwarded-Proto）时加：本地 http 调试不受影响
-        https_ = request.url.scheme == "https" or \
-            str(request.headers.get("x-forwarded-proto", "")).lower() == "https"
-        response.set_cookie("cma_admin", k, httponly=True, max_age=30 * 86400,
-                            secure=https_, samesite="lax")
+        authn.issue_session_cookie(response, request, token)
 
 
 def _hl_deps():
@@ -1345,7 +1378,20 @@ def _mount_admin_ui() -> None:
         logger.warning("挂载合并管理面板失败：%s", e)
 
 
+def _mount_login_ui() -> None:
+    """挂 /login 密码登录页（env ADMIN_PASSWORD；未配置/过短时页面给出提示）。"""
+    from app.login_ui import build_login_router
+    try:
+        app.include_router(build_login_router(token_fn=lambda: config.admin_token,
+                                              password_fn=lambda: config.admin_password))
+        logger.info("已挂载面板登录页 /login（密码登录=%s）",
+                    "on" if bool(config.admin_password) else "off")
+    except Exception as e:                                           # noqa: BLE001
+        logger.warning("挂载面板登录页失败：%s", e)
+
+
 # 顺序有讲究：/admin 系列先注册，/hl 的旧路由被 302 覆盖，/api/hl/* 原样保留。
+_mount_login_ui()
 _mount_admin_ui()
 _mount_hl_views()
 _mount_hl_keyform()
