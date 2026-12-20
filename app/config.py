@@ -150,6 +150,8 @@ class Config:
     # 服务
     base_url: str = _env("BASE_URL", "https://ma.222677.xyz")
     admin_token: str = _env("ADMIN_TOKEN")
+    # 面板网页登录密码（只用于 /login 表单；HTTP 自动化仍走 ADMIN_TOKEN）。至少 8 位才启用。
+    admin_password: str = _env("ADMIN_PASSWORD")
     token_secret: str = _env("TOKEN_SECRET")
     dry_run: bool = _env("DRY_RUN", "false").lower() in ("1", "true", "yes")
     tz: str = _env("TZ", "UTC")
