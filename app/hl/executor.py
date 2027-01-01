@@ -885,6 +885,10 @@ class Executor:
             else:
                 pending_nostop.add(int(r["id"]))
                 missing_stop.append(dict(r))
+                # 必须进 problems：rec["ok"] 为 True 时 _run_locked 走「对账一致」分支，
+                # missing_stop 的 _repair_missing_stop 根本不会被派发（2027-01-01 SOL 实测：
+                # 止损挂单失败后日志一直写「对账一致」，裸仓只能等值班探针发现）。
+                problems.append(f"{r['symbol']} 有仓但**没有止损挂单**")
         local_open = [r for r in self.db.recent_positions(50)
                       if r["status"] in ("open", "pending")
                       # hl_status 为 NULL 也算：on_entry 在「入场成交→落库」之间崩溃时

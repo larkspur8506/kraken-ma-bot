@@ -363,6 +363,19 @@ class TestT7PendingUpgradesToOpen(Base):
         self.assertEqual(self.db.position_by_id(pid)["status"], "pending",
                          "没有止损就不升级（等补挂成功路径自己升）")
 
+    def test_pending_without_stop_is_not_ok(self):
+        """pending 仓缺止损必须让 rec['ok'] 为 False。
+
+        _run_locked 只在 not rec["ok"] 时派发 _repair_missing_stop；旧实现只进
+        missing_stop 不进 problems → 日志写「对账一致」、补挂永不触发（2027-01-01 SOL）。
+        """
+        pid = self._pending_with_entry()
+        snap = _snap(positions=[_pos("BTC")], orders=[])
+        rec = self.executor().reconcile(snap)
+        self.assertFalse(rec["ok"], "缺止损的 pending 仓不能被判成对账一致")
+        self.assertTrue(any("没有止损挂单" in p for p in rec["problems"]), rec["problems"])
+        self.assertEqual([int(r["id"]) for r in rec["missing_stop"]], [pid])
+
     def test_pending_without_entry_order_is_ignored(self):
         pid = self.add_signal()                  # 没有 entry 单 → 交易所本来就没仓
         snap = _snap(positions=[_pos("BTC")], orders=[_stop_order("BTC")])

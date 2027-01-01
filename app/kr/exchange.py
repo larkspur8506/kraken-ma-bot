@@ -303,6 +303,21 @@ class KrExchange:
     def _cloid(self, symbol: str, bar_ms: int, purpose: str):
         return make_cloid(symbol, bar_ms, purpose)
 
+    def _round_sz(self, coin: str, sz: float) -> float:
+        """数量取整到 venue 的 contractValueTradePrecision（sz_decimals）。
+
+        逐笔成交相加是浮点求和：0.03 + 2.92 = 2.9499999999999997，原样发给 Kraken 会被
+        `invalidSize` 拒单（2027-01-01 SOL 开仓两腿成交后挂止损 / 兜底平仓实测全拒）。
+        info 没有 specs（桩/离线测试）时原样返回，保持既有行为。
+        """
+        specs_fn = getattr(self.info, "specs", None) if self.info is not None else None
+        if not callable(specs_fn):
+            return sz
+        dec = (specs_fn([coin]).get(coin) or {}).get("sz_decimals")
+        if dec is None:
+            return sz
+        return round(sz, int(dec))
+
     # ------------------------------------------------------------ 写操作
     def place_order(self, coin: str, is_buy: bool, sz: float, limit_px: float,
                     reduce_only: bool = False, tif: str = "Ioc",
@@ -350,6 +365,14 @@ class KrExchange:
                 return _err(f"{coin} 取不到 contractSize（fail-closed）")
             if abs(v - 1.0) > 1e-12:
                 return _err(f"{coin} contractSize={v:g} ≠ 1，本版本不支持（拒单）")
+        # 数量取整到 venue 精度（sz_decimals）：浮点尾数（2.9499999999999997）会被
+        # Kraken 以 invalidSize 拒单，止损与兜底平仓都会失败 → 裸仓。
+        try:
+            _sz = self._round_sz(coin, _sz)
+        except Exception as e:                               # noqa: BLE001
+            return _err(f"{coin} 数量取整失败（fail-closed）：{_exc_text(e)}")
+        if _sz <= 0:
+            return _err(f"{coin} 数量按精度取整后为 0：sz={sz}")
         params: dict[str, Any] = {"symbol": symbol, "side": "buy" if is_buy else "sell",
                                   "size": _fmt_num(_sz)}
         # 跨组契约：reduceOnly=false **不传这个键**（缺省即非只减仓）；true 传字符串

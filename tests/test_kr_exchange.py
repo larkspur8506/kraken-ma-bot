@@ -464,5 +464,43 @@ class TestOpenOrdersChecked(unittest.TestCase):
         self.assertEqual(ex._open_orders_checked(), ([], False))
 
 
+class _StubInfoSpecs(_StubInfo):
+    """带 sz_decimals 的 info 桩（生产 KrInfo.specs 的最小形状）。"""
+
+    def specs(self, coins=None):
+        return {"SOL": {"sz_decimals": 2}, "BTC": {"sz_decimals": 4},
+                "ETH": {"sz_decimals": 3}, "QQQ": {"sz_decimals": 3}}
+
+
+class TestSizeRounding(unittest.TestCase):
+    """2027-01-01 SOL 实测：两腿成交 0.03 + 2.92 浮点求和 = 2.9499999999999997，
+    原样发给 Kraken 被 invalidSize 拒单 → 止损与兜底平仓全失败（裸仓）。"""
+
+    def test_partial_fill_float_tail_is_rounded(self):
+        ep = _StubEndpoints(_exec_ok(oid="o-sol", amount=2.95, price=60.72))
+        ex = _mk_ex(ep, _StubInfoSpecs())
+        sz = 0.03 + 2.92
+        self.assertNotEqual(repr(sz), "2.95")            # 确实是浮点尾巴
+        res = ex.place_order("SOL", False, sz, 0.0, reduce_only=True, trigger_px=58.63)
+        self.assertTrue(res["ok"])
+        p = ep.calls[0]
+        self.assertEqual(p["size"], "2.95")
+        self.assertEqual(p["symbol"], "PF_SOLUSD")
+        self.assertEqual(p["stopPrice"], "58.63")
+
+    def test_rounding_to_zero_is_rejected(self):
+        ep = _StubEndpoints(_exec_ok())
+        ex = _mk_ex(ep, _StubInfoSpecs())
+        res = ex.place_order("SOL", True, 0.001, 60.0)
+        self.assertFalse(res["ok"])
+        self.assertEqual(ep.calls, [], "取整后为 0 不许发单")
+
+    def test_no_specs_keeps_old_behavior(self):
+        ep = _StubEndpoints(_exec_ok())
+        ex = _mk_ex(ep)                                   # _StubInfo 没有 specs
+        ex.place_order("BTC", True, 0.001, 75200.0)
+        self.assertEqual(ep.calls[0]["size"], "0.001")
+
+
 if __name__ == "__main__":
     unittest.main()
